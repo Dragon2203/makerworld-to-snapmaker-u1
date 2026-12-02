@@ -865,6 +865,105 @@ function createButtonIconSvg(state) {
 
   // ── Button click interception ─────────────────────────────────────────────────
 
+  // Detect manual changes to MakerWorld's native printer filter.
+  // Programmatic printer selections must not deactivate U1 mode.
+  document.addEventListener('click', (e) => {
+    if (
+      !u1ModeActive ||
+      u1DropdownBusy ||
+      isConverting ||
+      !e.isTrusted
+    ) {
+      return;
+    }
+
+    const option =
+      e.target.closest('.printer button');
+
+    if (!option) {
+      return;
+    }
+
+    const panel =
+      findVisibleNativePrinterPanel();
+
+    if (
+      !panel ||
+      !panel.contains(option)
+    ) {
+      return;
+    }
+
+    const options =
+      getNativePrinterOptions(panel);
+
+    const optionIndex =
+      options.indexOf(option);
+
+    // Clicking "All printers" does not deactivate U1 mode.
+    if (
+      optionIndex <= 0 ||
+      option.disabled ||
+      option.getAttribute('aria-disabled') === 'true'
+    ) {
+      return;
+    }
+
+    const operationPath =
+      location.pathname;
+
+    const operationGeneration =
+      u1DropdownOperationGeneration;
+
+    // Let MakerWorld process the native click first.
+    window.setTimeout(() => {
+      if (
+        !u1ModeActive ||
+        u1DropdownBusy ||
+        isConverting ||
+        operationPath !== location.pathname ||
+        operationGeneration !==
+          u1DropdownOperationGeneration
+      ) {
+        return;
+      }
+
+      const selection =
+        readNativePrinterSelection(
+          findVisibleNativePrinterPanel()
+        );
+
+      // The dropdown may already have been closed.
+      // Only record a selection that can actually be verified.
+      u1NativePrinterSelection =
+        selection && !selection.all
+          ? selection
+          : null;
+
+      // The user's new selection takes precedence over the
+      // printer selection saved before U1 activation.
+      u1PreviousPrinterSelection =
+        null;
+
+      u1DropdownOperationResult =
+        'deactivated-by-native-selection';
+
+      u1DropdownOperationError =
+        null;
+
+      setU1Mode(false);
+
+      document.querySelectorAll(
+        '[data-u1-dropdown-button]'
+      ).forEach(button => {
+        syncU1DropdownButton(button);
+      });
+
+      scheduleU1Reconcile(0);
+    }, 0);
+  }, true);
+
+
   // Reset a previous success/error result when the user interacts with
   // another part of MakerWorld. No profile-specific state is stored.
   document.addEventListener('click', (e) => {
@@ -878,7 +977,11 @@ function createButtonIconSvg(state) {
     }
 
     if (e.target.closest('span.primaryButton')) return;
-    if (e.target.closest('[data-u1-slide]')) return;
+    if (
+      e.target.closest(
+        '[data-u1-slide], [data-u1-dropdown-button]'
+      )
+    ) return;
     if (e.target.closest('[data-u1-error-menu]')) return;
 
     const btn =
@@ -3042,7 +3145,7 @@ function createButtonIconSvg(state) {
     'makerworld-to-snapmaker-u1';
 
   const U1_UI_ADAPTER_VERSION =
-    2;
+    3;
 
   const U1_RECONCILE_DELAY_MS =
     100;
@@ -3077,7 +3180,35 @@ function createButtonIconSvg(state) {
   const u1SwiperRepairResults =
     new WeakMap();
 
+  // ── MakerWorld dropdown integration state ──────────────────────────────────
+
+  let u1DropdownBusy = false;
+
+  let u1PreviousPrinterSelection = null;
+
+  let u1DropdownOperationResult = 'not-requested';
+
+  let u1DropdownOperationError = null;
+
+  let u1NativePrinterSelection = null;
+
+  let u1DropdownOperationGeneration = 0;
+
   // ── Compact UI integration report ─────────────────────────────────────────────
+
+  // Cache the extension version once per content-script instance.
+  // An invalidated extension context must not break UI diagnostics.
+  const U1_EXTENSION_VERSION = (() => {
+    try {
+      return (
+        globalThis.browser ||
+        globalThis.chrome
+      )?.runtime?.getManifest?.()?.version ||
+        'unknown';
+    } catch {
+      return 'unknown';
+    }
+  })();
 
   function createU1UiIntegrationReport() {
     return {
@@ -3128,6 +3259,57 @@ function createButtonIconSvg(state) {
 
         printerContainerType:
           null,
+
+        printerDropdownCandidateCount:
+          0,
+
+        printerDropdownVisibleCandidateCount:
+          0,
+
+        printerDropdownBestScore:
+          null,
+
+        printerDropdownTriggerFound:
+          false,
+
+        printerDropdownTriggerVisible:
+          false,
+
+        printerDropdownExpanded:
+          false,
+
+        printerDropdownPanelFound:
+          false,
+
+        colorDropdownFound:
+          false,
+
+        nativePrinterSelection:
+          u1NativePrinterSelection,
+
+        previousPrinterSelection:
+          u1PreviousPrinterSelection,
+
+        printerSelectionOperation:
+          u1DropdownOperationResult,
+
+        printerSelectionError:
+          u1DropdownOperationError,
+
+        printerSelectionBusy:
+          u1DropdownBusy,
+
+        extensionVersion:
+          U1_EXTENSION_VERSION,
+
+        browser:
+          navigator.userAgent,
+
+        viewportWidth:
+          window.innerWidth,
+
+        viewportHeight:
+          window.innerHeight,
 
         nativePrinterCount:
           0,
@@ -3344,6 +3526,38 @@ function createButtonIconSvg(state) {
 
       summary.result =
         'warning';
+    } else if (
+      summary.printerContainerType ===
+        'dropdown' &&
+      summary.printerSelectionBusy
+    ) {
+      summary.code =
+        'U1-UI-PRINTER-SELECTION-PENDING';
+
+      summary.result =
+        'waiting';
+    } else if (
+      summary.printerContainerType ===
+        'dropdown' &&
+      summary.printerSelectionOperation ===
+        'activation-failed'
+    ) {
+      summary.code =
+        'U1-UI-PRINTER-ACTIVATION-FAILED';
+
+      summary.result =
+        'warning';
+    } else if (
+      summary.printerContainerType ===
+        'dropdown' &&
+      summary.printerSelectionOperation ===
+        'deactivation-failed'
+    ) {
+      summary.code =
+        'U1-UI-PRINTER-RESTORE-FAILED';
+
+      summary.result =
+        'warning';
     } else {
       summary.code =
         'U1-UI-OK';
@@ -3407,6 +3621,48 @@ function createButtonIconSvg(state) {
 
       printerContainerFound:
         summary.printerContainerFound,
+
+      printerContainerType:
+        summary.printerContainerType,
+
+      printerDropdownCandidateCount:
+        summary.printerDropdownCandidateCount,
+
+      printerDropdownVisibleCandidateCount:
+        summary.printerDropdownVisibleCandidateCount,
+
+      printerDropdownBestScore:
+        summary.printerDropdownBestScore,
+
+      printerDropdownTriggerFound:
+        summary.printerDropdownTriggerFound,
+
+      printerDropdownTriggerVisible:
+        summary.printerDropdownTriggerVisible,
+
+      printerDropdownExpanded:
+        summary.printerDropdownExpanded,
+
+      printerDropdownPanelFound:
+        summary.printerDropdownPanelFound,
+
+      colorDropdownFound:
+        summary.colorDropdownFound,
+
+      nativePrinterSelection:
+        summary.nativePrinterSelection,
+
+      previousPrinterSelection:
+        summary.previousPrinterSelection,
+
+      printerSelectionOperation:
+        summary.printerSelectionOperation,
+
+      printerSelectionError:
+        summary.printerSelectionError,
+
+      printerSelectionBusy:
+        summary.printerSelectionBusy,
 
       nativePrinterCount:
         summary.nativePrinterCount,
@@ -4720,6 +4976,1192 @@ function createButtonIconSvg(state) {
     }
   );
 
+  // ── MakerWorld dropdown layout adapter ──────────────────────────────────────
+
+  function getU1NativeFilterTriggers(container) {
+    if (!container) return [];
+
+    return Array.from(container.children)
+      .filter(child =>
+        !child.hasAttribute('data-u1-dropdown-button')
+      )
+      .map(child => {
+        if (child.matches('button[aria-expanded]')) {
+          return child;
+        }
+
+        return child.querySelector(
+          ':scope > button[aria-expanded]'
+        );
+      })
+      .filter(Boolean);
+  }
+
+  function findPrinterDropdownMatch(primaryButton) {
+    const containers = new Set();
+
+    document.querySelectorAll(
+      'button[aria-expanded]'
+    ).forEach(button => {
+      if (button.parentElement) {
+        containers.add(button.parentElement);
+      }
+
+      if (button.parentElement?.parentElement) {
+        containers.add(
+          button.parentElement.parentElement
+        );
+      }
+    });
+
+    const candidates = [];
+
+    for (const container of containers) {
+      const triggers =
+        getU1NativeFilterTriggers(container);
+
+      if (triggers.length !== 2) {
+        continue;
+      }
+
+      const [printerTrigger, colorTrigger] =
+        triggers;
+
+      if (
+        !printerTrigger.querySelector('span') ||
+        !colorTrigger.querySelector('span') ||
+        !printerTrigger.querySelector('svg') ||
+        !colorTrigger.querySelector('svg')
+      ) {
+        continue;
+      }
+
+      const style =
+        window.getComputedStyle(container);
+
+      if (
+        style.display !== 'flex' &&
+        style.display !== 'inline-flex'
+      ) {
+        continue;
+      }
+
+      if (style.flexDirection !== 'row') {
+        continue;
+      }
+
+      const distance =
+        getLocalPanelDistance(
+          container,
+          primaryButton
+        );
+
+      if (distance === null) {
+        continue;
+      }
+
+      const visible =
+        isVisible(container) &&
+        isVisible(printerTrigger) &&
+        isVisible(colorTrigger);
+
+      let score = 0;
+
+      if (visible) {
+        score += 100;
+      }
+
+      if (style.flexWrap === 'wrap') {
+        score += 20;
+      }
+
+      if (
+        printerTrigger.className ===
+        colorTrigger.className
+      ) {
+        score += 20;
+      }
+
+      score += Math.max(
+        0,
+        40 - distance * 5
+      );
+
+      candidates.push({
+        container,
+        printerTrigger,
+        colorTrigger,
+        visible,
+        score,
+      });
+    }
+
+    candidates.sort(
+      (a, b) => b.score - a.score
+    );
+
+    const visibleCandidates =
+      candidates.filter(
+        candidate => candidate.visible
+      );
+
+    const best =
+      visibleCandidates[0] || null;
+
+    return {
+      container:
+        best?.container || null,
+
+      printerTrigger:
+        best?.printerTrigger || null,
+
+      colorTrigger:
+        best?.colorTrigger || null,
+
+      candidateCount:
+        candidates.length,
+
+      visibleCandidateCount:
+        visibleCandidates.length,
+
+      bestScore:
+        best?.score ?? null,
+    };
+  }
+
+  // ── Native printer dropdown helpers ──────────────────────────────────────────
+
+  function hideNativePrinterDropdown() {
+    let style =
+      document.getElementById(
+        'u1-native-printer-dropdown-style'
+      );
+
+    if (style) {
+      return;
+    }
+
+    style =
+      document.createElement('style');
+
+    style.id =
+      'u1-native-printer-dropdown-style';
+
+    style.textContent = `
+      .printer {
+        opacity: 0 !important;
+        pointer-events: none !important;
+        transition: none !important;
+        animation: none !important;
+      }
+    `;
+
+    document.head.appendChild(style);
+  }
+
+  function unhideNativePrinterDropdown() {
+    document.getElementById(
+      'u1-native-printer-dropdown-style'
+    )?.remove();
+  }
+
+  function isNativePrinterElementVisible(element) {
+    if (
+      !element ||
+      element.offsetWidth === 0 ||
+      element.offsetHeight === 0
+    ) {
+      return false;
+    }
+
+    const style =
+      window.getComputedStyle(element);
+
+    const temporarilyHidden =
+      Boolean(
+        document.getElementById(
+          'u1-native-printer-dropdown-style'
+        )
+      ) &&
+      Boolean(element.closest('.printer'));
+
+    return (
+      style.display !== 'none' &&
+      style.visibility !== 'hidden' &&
+      (
+        temporarilyHidden ||
+        style.opacity !== '0'
+      )
+    );
+  }
+
+  function findVisibleNativePrinterPanel() {
+    const panels =
+      Array.from(
+        document.querySelectorAll('.printer')
+      );
+
+    return panels.find(panel =>
+      isNativePrinterElementVisible(panel) &&
+      panel.querySelector('button')
+    ) || null;
+  }
+
+  function getNativePrinterOptions(panel) {
+    if (!panel) return [];
+
+    return Array.from(
+      panel.querySelectorAll('button')
+    ).filter(button =>
+      isNativePrinterElementVisible(button) &&
+      button.textContent.trim() !== ''
+    );
+  }
+
+  function readNativePrinterSelection(panel) {
+    const options =
+      getNativePrinterOptions(panel);
+
+    if (options.length === 0) {
+      return null;
+    }
+
+    // MakerWorld always places the "All printers"
+    // option first, regardless of the page language.
+    const allOption =
+      options[0];
+
+    const selectedOptions =
+      options.filter(button =>
+        button.classList.contains('selected')
+      );
+
+    if (selectedOptions.includes(allOption)) {
+      return {
+        all: true,
+        printers: [],
+      };
+    }
+
+    const printers =
+      selectedOptions.map(button =>
+        button.textContent.trim()
+      );
+
+    if (printers.length === 0) {
+      return null;
+    }
+
+    return {
+      all: false,
+      printers,
+    };
+  }
+
+  function nativePrinterSelectionsEqual(a, b) {
+    if (!a || !b) {
+      return false;
+    }
+
+    if (a.all !== b.all) {
+      return false;
+    }
+
+    if (a.all) {
+      return true;
+    }
+
+    const first =
+      [...a.printers].sort();
+
+    const second =
+      [...b.printers].sort();
+
+    return (
+      first.length === second.length &&
+      first.every(
+        (printer, index) =>
+          printer === second[index]
+      )
+    );
+  }
+
+  async function waitForNativePrinterState(
+    predicate,
+    timeout = 2000,
+    interval = 50,
+    isCurrentOperation = () => true
+  ) {
+    const deadline =
+      Date.now() + timeout;
+
+    while (true) {
+      if (!isCurrentOperation()) {
+        return null;
+      }
+
+      const result =
+        predicate();
+
+      if (result) {
+        return result;
+      }
+
+      if (Date.now() >= deadline) {
+        return null;
+      }
+
+      await new Promise(resolve =>
+        window.setTimeout(
+          resolve,
+          interval
+        )
+      );
+    }
+  }
+
+
+  function getCurrentNativePrinterTrigger() {
+    const primaryButton =
+      findButton();
+
+    if (!primaryButton) {
+      return null;
+    }
+
+    const match =
+      findPrinterDropdownMatch(primaryButton);
+
+    return match.printerTrigger || null;
+  }
+
+  async function openNativePrinterDropdown(
+    isCurrentOperation
+  ) {
+    if (!isCurrentOperation()) {
+      return null;
+    }
+
+    const trigger =
+      getCurrentNativePrinterTrigger();
+
+    if (!trigger) {
+      return null;
+    }
+
+    const existingPanel =
+      findVisibleNativePrinterPanel();
+
+    if (
+      trigger.getAttribute('aria-expanded') === 'true' &&
+      existingPanel
+    ) {
+      return existingPanel;
+    }
+
+    if (
+      trigger.getAttribute('aria-expanded') !== 'true'
+    ) {
+      trigger.click();
+    }
+
+    return await waitForNativePrinterState(() => {
+      const currentTrigger =
+        getCurrentNativePrinterTrigger();
+
+      const panel =
+        findVisibleNativePrinterPanel();
+
+      if (
+        currentTrigger &&
+        currentTrigger.getAttribute('aria-expanded') === 'true' &&
+        panel &&
+        getNativePrinterOptions(panel).length > 0
+      ) {
+        return panel;
+      }
+
+      return null;
+    }, 2000, 50, isCurrentOperation);
+  }
+
+  async function closeNativePrinterDropdown(
+    isCurrentOperation
+  ) {
+    if (!isCurrentOperation()) {
+      return false;
+    }
+
+    const trigger =
+      getCurrentNativePrinterTrigger();
+
+    if (!trigger) {
+      return false;
+    }
+
+    if (
+      trigger.getAttribute('aria-expanded') === 'true'
+    ) {
+      trigger.click();
+    }
+
+    const closed =
+      await waitForNativePrinterState(() => {
+        const currentTrigger =
+          getCurrentNativePrinterTrigger();
+
+        return (
+          currentTrigger &&
+          currentTrigger.getAttribute('aria-expanded') === 'false' &&
+          !findVisibleNativePrinterPanel()
+        );
+      }, 2000, 50, isCurrentOperation);
+
+    return Boolean(closed);
+  }
+
+  async function selectAllNativePrinters(
+    isCurrentOperation
+  ) {
+    if (!isCurrentOperation()) {
+      return false;
+    }
+
+    const panel =
+      findVisibleNativePrinterPanel();
+
+    const currentSelection =
+      readNativePrinterSelection(panel);
+
+    if (!currentSelection) {
+      return false;
+    }
+
+    if (currentSelection.all) {
+      return true;
+    }
+
+    const options =
+      getNativePrinterOptions(panel);
+
+    const allOption =
+      options[0];
+
+    if (!allOption) {
+      return false;
+    }
+
+    allOption.click();
+
+    const selected =
+      await waitForNativePrinterState(() => {
+        const currentPanel =
+          findVisibleNativePrinterPanel();
+
+        const selection =
+          readNativePrinterSelection(currentPanel);
+
+        return (
+          selection &&
+          selection.all === true
+        );
+      }, 2000, 50, isCurrentOperation);
+
+    return Boolean(selected);
+  }
+
+  async function restoreNativePrinterSelection(
+    selection,
+    isCurrentOperation
+  ) {
+    if (
+      !selection ||
+      !isCurrentOperation()
+    ) {
+      return false;
+    }
+
+    const panel =
+      findVisibleNativePrinterPanel();
+
+    const currentSelection =
+      readNativePrinterSelection(panel);
+
+    if (!currentSelection) {
+      return false;
+    }
+
+    if (
+      nativePrinterSelectionsEqual(
+        currentSelection,
+        selection
+      )
+    ) {
+      return true;
+    }
+
+    // Validate the requested printers before changing
+    // the current native selection.
+    if (!selection.all) {
+      const availablePrinters =
+        getNativePrinterOptions(panel)
+          .slice(1)
+          .map(button =>
+            button.textContent.trim()
+          );
+
+      if (
+        selection.printers.length === 0 ||
+        !selection.printers.every(printer =>
+          availablePrinters.includes(printer)
+        )
+      ) {
+        return false;
+      }
+    }
+
+    // Reset to "All printers" before restoring
+    // individual printer selections.
+    const allSelected =
+      await selectAllNativePrinters(
+        isCurrentOperation
+      );
+
+    if (
+      !allSelected ||
+      !isCurrentOperation()
+    ) {
+      return false;
+    }
+
+    if (selection.all) {
+      return true;
+    }
+
+    for (const printer of selection.printers) {
+      if (!isCurrentOperation()) {
+        return false;
+      }
+
+      const currentPanel =
+        findVisibleNativePrinterPanel();
+
+      const options =
+        getNativePrinterOptions(currentPanel);
+
+      const option =
+        options.slice(1).find(button =>
+          button.textContent.trim() === printer
+        );
+
+      if (!option) {
+        return false;
+      }
+
+      if (!option.classList.contains('selected')) {
+        option.click();
+      }
+
+      const selected =
+        await waitForNativePrinterState(() => {
+          const updatedPanel =
+            findVisibleNativePrinterPanel();
+
+          const updatedSelection =
+            readNativePrinterSelection(updatedPanel);
+
+          return (
+            updatedSelection &&
+            !updatedSelection.all &&
+            updatedSelection.printers.includes(printer)
+          );
+        }, 2000, 50, isCurrentOperation);
+
+      if (
+        !selected ||
+        !isCurrentOperation()
+      ) {
+        return false;
+      }
+    }
+
+    // Verify that the complete restored selection
+    // matches the original selection exactly.
+    const restored =
+      await waitForNativePrinterState(() => {
+        const currentPanel =
+          findVisibleNativePrinterPanel();
+
+        const currentSelection =
+          readNativePrinterSelection(currentPanel);
+
+        return nativePrinterSelectionsEqual(
+          currentSelection,
+          selection
+        );
+      }, 2000, 50, isCurrentOperation);
+
+    return Boolean(restored);
+  }
+
+
+  async function toggleU1DropdownMode() {
+    if (
+      u1DropdownBusy ||
+      isConverting
+    ) {
+      return;
+    }
+
+    const activating =
+      !u1ModeActive;
+
+    const operationGeneration =
+      ++u1DropdownOperationGeneration;
+
+    const operationPath =
+      location.pathname;
+
+    const isCurrentOperation = () =>
+      operationGeneration ===
+        u1DropdownOperationGeneration &&
+      operationPath === location.pathname;
+
+    u1DropdownBusy = true;
+
+    u1DropdownOperationResult =
+      activating
+        ? 'activating'
+        : 'deactivating';
+
+    u1DropdownOperationError = null;
+
+    let originalSelection = null;
+    let selectionChanged = false;
+
+    scheduleU1Reconcile(0);
+
+    try {
+      hideNativePrinterDropdown();
+
+      const panel =
+        await openNativePrinterDropdown(isCurrentOperation);
+
+      if (!isCurrentOperation()) {
+        return;
+      }
+
+      if (!panel) {
+        throw new Error(
+          'native-printer-dropdown-open-failed'
+        );
+      }
+
+      originalSelection =
+        readNativePrinterSelection(panel);
+
+      if (!originalSelection) {
+        throw new Error(
+          'native-printer-selection-read-failed'
+        );
+      }
+
+      u1NativePrinterSelection =
+        originalSelection;
+
+      if (activating) {
+        u1PreviousPrinterSelection =
+          originalSelection;
+
+        selectionChanged =
+          !originalSelection.all;
+
+        const selected =
+          await selectAllNativePrinters(isCurrentOperation);
+
+        if (!isCurrentOperation()) {
+          return;
+        }
+
+        if (!selected) {
+          throw new Error(
+            'native-printer-select-all-failed'
+          );
+        }
+
+        u1NativePrinterSelection = {
+          all: true,
+          printers: [],
+        };
+      } else {
+        const previousSelection =
+          u1PreviousPrinterSelection;
+
+        if (previousSelection) {
+          const restored =
+            await restoreNativePrinterSelection(
+              previousSelection,
+              isCurrentOperation
+            );
+
+          if (!isCurrentOperation()) {
+            return;
+          }
+
+          if (!restored) {
+            throw new Error(
+              'native-printer-selection-restore-failed'
+            );
+          }
+
+          u1NativePrinterSelection =
+            previousSelection;
+        }
+      }
+
+      const closed =
+        await closeNativePrinterDropdown(isCurrentOperation);
+
+      if (!isCurrentOperation()) {
+        return;
+      }
+
+      if (!closed) {
+        throw new Error(
+          'native-printer-dropdown-close-failed'
+        );
+      }
+
+      setU1Mode(activating);
+
+      u1DropdownOperationResult =
+        activating
+          ? 'activated'
+          : 'deactivated';
+
+      if (!activating) {
+        u1PreviousPrinterSelection = null;
+      }
+
+    } catch (error) {
+      if (!isCurrentOperation()) {
+        return;
+      }
+
+      u1DropdownOperationResult =
+        activating
+          ? 'activation-failed'
+          : 'deactivation-failed';
+
+      u1DropdownOperationError =
+        error?.message ||
+        String(error);
+
+      // Roll back a failed activation whenever possible.
+      if (
+        activating &&
+        selectionChanged &&
+        originalSelection
+      ) {
+        try {
+          const panel =
+            await openNativePrinterDropdown(isCurrentOperation);
+
+          if (
+            panel &&
+            isCurrentOperation()
+          ) {
+            await restoreNativePrinterSelection(
+              originalSelection,
+              isCurrentOperation
+            );
+          }
+        } catch {
+          // Best-effort rollback.
+        }
+      }
+
+      if (!isCurrentOperation()) {
+        return;
+      }
+
+      try {
+        u1NativePrinterSelection =
+          readNativePrinterSelection(
+            findVisibleNativePrinterPanel()
+          );
+
+        await closeNativePrinterDropdown(isCurrentOperation);
+      } catch {
+        // Best-effort dropdown cleanup.
+      }
+
+      if (!isCurrentOperation()) {
+        return;
+      }
+
+      // Never leave conversion mode active after a
+      // failed native printer operation.
+      setU1Mode(false);
+
+      u1PreviousPrinterSelection = null;
+
+      console.warn(
+        '[U1 Extension] Native printer operation failed:',
+        u1DropdownOperationError
+      );
+
+    } finally {
+      if (
+        operationGeneration ===
+        u1DropdownOperationGeneration
+      ) {
+        unhideNativePrinterDropdown();
+
+        u1DropdownBusy = false;
+
+        document.querySelectorAll(
+          '[data-u1-dropdown-button]'
+        ).forEach(button => {
+          syncU1DropdownButton(button);
+        });
+
+        scheduleU1Reconcile(0);
+      }
+    }
+  }
+      
+  function syncU1DropdownButton(button) {
+    if (!button) return;
+
+    const active =
+      u1ModeActive === true;
+
+    const pressed =
+      String(active);
+
+    if (
+      button.getAttribute('aria-pressed') !==
+      pressed
+    ) {
+      button.setAttribute(
+        'aria-pressed',
+        pressed
+      );
+    }
+
+    // Use MakerWorld's native button colors while inactive.
+    // Only override the colors when Snapmaker U1 mode is active.
+    if (active) {
+      button.style.backgroundColor =
+        'rgba(0, 184, 0, 0.04)';
+
+      button.style.color =
+        'rgb(0, 184, 0)';
+
+      button.style.borderColor =
+        'rgba(0, 184, 0, 0.6)';
+    } else {
+      button.style.removeProperty('background-color');
+      button.style.removeProperty('color');
+
+      button.style.borderColor =
+        'transparent';
+    }
+
+    button.disabled =
+      u1DropdownBusy || isConverting;
+  }
+
+  function injectOrReuseU1DropdownButton(match) {
+    const container =
+      match.container;
+
+    if (!container) {
+      return {
+        button: null,
+        action: 'none',
+      };
+    }
+
+    let button =
+      container.querySelector(
+        ':scope > [data-u1-dropdown-button]'
+      );
+
+    // Remove stale buttons from hidden responsive copies
+    // or from previously replaced filter containers.
+    document.querySelectorAll(
+      '[data-u1-dropdown-button]'
+    ).forEach(existing => {
+      if (existing !== button) {
+        existing.remove();
+      }
+    });
+
+    if (button) {
+      syncU1DropdownButton(button);
+
+      return {
+        button,
+        action: 'reused',
+      };
+    }
+
+    button =
+      document.createElement('button');
+
+    button.type = 'button';
+
+    button.setAttribute(
+      'data-u1-dropdown-button',
+      '1'
+    );
+
+    button.setAttribute(
+      'aria-pressed',
+      'false'
+    );
+
+    button.className =
+      match.printerTrigger.className;
+
+    const nativeStyle =
+      window.getComputedStyle(
+        match.printerTrigger
+      );
+
+    Object.assign(button.style, {
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      boxSizing: 'border-box',
+      height: '24px',
+      minHeight: '0',
+      padding: '1px 7px',
+      border: '1px solid transparent',
+      borderRadius: '6px',
+      fontFamily: nativeStyle.fontFamily,
+      fontSize: '12px',
+      fontWeight: '600',
+      lineHeight: '20px',
+      whiteSpace: 'nowrap',
+      cursor: 'pointer',
+      flexShrink: '0',
+      boxShadow: 'none',
+    });
+
+    const label =
+      document.createElement('span');
+
+    label.textContent =
+      'Snapmaker U1';
+
+    button.appendChild(label);
+
+    button.addEventListener(
+      'click',
+      event => {
+        event.preventDefault();
+        event.stopPropagation();
+
+        if (
+          u1DropdownBusy ||
+          isConverting
+        ) {
+          return;
+        }
+
+        void toggleU1DropdownMode();
+
+        syncU1DropdownButton(button);
+      }
+    );
+
+    container.appendChild(button);
+
+    syncU1DropdownButton(button);
+
+    return {
+      button,
+      action: 'inserted',
+    };
+  }
+
+  function reconcileU1DropdownIntegration(
+    report,
+    match
+  ) {
+    const summary =
+      report.summary;
+
+    summary.printerContainerType =
+      'dropdown';
+
+    summary.printerContainerFound =
+      true;
+
+    summary.printerDropdownTriggerFound =
+      Boolean(match.printerTrigger);
+
+    summary.printerDropdownTriggerVisible =
+      isVisible(match.printerTrigger);
+
+    summary.printerDropdownExpanded =
+      match.printerTrigger.getAttribute(
+        'aria-expanded'
+      ) === 'true';
+
+    summary.printerDropdownPanelFound =
+      Boolean(
+        document.querySelector('.printer')
+      );
+
+    summary.colorDropdownFound =
+      Boolean(match.colorTrigger);
+
+    summary.u1OptionBefore =
+      Boolean(
+        match.container.querySelector(
+          '[data-u1-dropdown-button]'
+        )
+      );
+
+    addU1UiIntegrationStage(
+      report,
+      'Find printer dropdown',
+      'ok',
+      {
+        found: true,
+        visible:
+          summary.printerDropdownTriggerVisible,
+        expanded:
+          summary.printerDropdownExpanded,
+      }
+    );
+
+    addU1UiIntegrationStage(
+      report,
+      'Find color dropdown',
+      summary.colorDropdownFound
+        ? 'ok'
+        : 'warning',
+      {
+        found:
+          summary.colorDropdownFound,
+      }
+    );
+
+    const integration =
+      injectOrReuseU1DropdownButton(match);
+
+    summary.u1OptionAction =
+      integration.action;
+
+    summary.u1OptionPresent =
+      Boolean(integration.button);
+
+    summary.u1OptionVisible =
+      isVisible(integration.button);
+
+    addU1UiIntegrationStage(
+      report,
+      'Insert or reuse U1 button',
+      summary.u1OptionPresent
+        ? 'ok'
+        : 'warning',
+      {
+        action:
+          integration.action,
+      }
+    );
+
+    addU1UiIntegrationStage(
+      report,
+      'Check U1 visibility',
+      summary.u1OptionVisible
+        ? 'ok'
+        : 'warning',
+      {
+        visible:
+          summary.u1OptionVisible,
+      }
+    );
+
+    // Report the current native printer selection operation.
+    summary.nativePrinterSelection =
+      u1NativePrinterSelection;
+
+    summary.previousPrinterSelection =
+      u1PreviousPrinterSelection;
+
+    summary.printerSelectionOperation =
+      u1DropdownOperationResult;
+
+    summary.printerSelectionError =
+      u1DropdownOperationError;
+
+    summary.printerSelectionBusy =
+      u1DropdownBusy;
+
+    const printerOperationFailed =
+      Boolean(u1DropdownOperationError) ||
+      [
+        'activation-failed',
+        'deactivation-failed',
+      ].includes(u1DropdownOperationResult);
+
+    const printerOperationStageResult =
+      printerOperationFailed
+        ? 'warning'
+        : u1DropdownBusy
+          ? 'waiting'
+          : 'ok';
+
+    addU1UiIntegrationStage(
+      report,
+      'Native printer selection',
+      printerOperationStageResult,
+      {
+        operation:
+          summary.printerSelectionOperation,
+
+        busy:
+          summary.printerSelectionBusy,
+
+        currentSelection:
+          summary.nativePrinterSelection,
+
+        previousSelection:
+          summary.previousPrinterSelection,
+
+        error:
+          summary.printerSelectionError,
+      }
+    );
+
+    updateButton();
+
+    summary.convertButtonState =
+      getU1ConvertButtonState();
+
+    addU1UiIntegrationStage(
+      report,
+      'Synchronize convert button',
+      'ok',
+      {
+        state:
+          summary.convertButtonState,
+
+        u1ModeActive:
+          u1ModeActive,
+      }
+    );
+
+    u1StartupRetryCount = 0;
+
+    logU1UiIntegrationReport(report);
+  }
 
   // ── Idempotent reconciliation ─────────────────────────────────────────────────
 
@@ -4841,6 +6283,63 @@ function createButtonIconSvg(state) {
 
       return;
     }
+
+    // Prefer MakerWorld's new dropdown layout.
+    // Keep the existing Swiper adapter as a legacy fallback.
+
+    const dropdownMatch =
+      findPrinterDropdownMatch(
+        primaryButton
+      );
+
+    report.summary
+      .printerDropdownCandidateCount =
+      dropdownMatch.candidateCount;
+
+    report.summary
+      .printerDropdownVisibleCandidateCount =
+      dropdownMatch.visibleCandidateCount;
+
+    report.summary
+      .printerDropdownBestScore =
+      dropdownMatch.bestScore;
+
+    addU1UiIntegrationStage(
+      report,
+      'Detect printer dropdown layout',
+      dropdownMatch.container
+        ? 'ok'
+        : 'skipped',
+      {
+        candidates:
+          dropdownMatch.candidateCount,
+
+        visibleCandidates:
+          dropdownMatch.visibleCandidateCount,
+
+        bestScore:
+          dropdownMatch.bestScore ?? 'none',
+      }
+    );
+
+    if (dropdownMatch.container) {
+      document.querySelectorAll(
+        '[data-u1-slide]'
+      ).forEach(slide => slide.remove());
+
+      injectedSlide = null;
+
+      reconcileU1DropdownIntegration(
+        report,
+        dropdownMatch
+      );
+
+      return;
+    }
+
+    document.querySelectorAll(
+      '[data-u1-dropdown-button]'
+    ).forEach(button => button.remove());
 
     const match =
       findPrinterSwiperMatch(
@@ -5271,6 +6770,28 @@ function createButtonIconSvg(state) {
 
       lastU1UiReportSignature =
         '';
+
+      // Invalidate pending native printer dropdown operations.
+      ++u1DropdownOperationGeneration;
+
+      // Remove temporary dropdown hiding from the previous page.
+      unhideNativePrinterDropdown();
+
+      // Reset all page-specific dropdown integration state.
+      u1DropdownBusy =
+        false;
+
+      u1PreviousPrinterSelection =
+        null;
+
+      u1NativePrinterSelection =
+        null;
+
+      u1DropdownOperationResult =
+        'not-requested';
+
+      u1DropdownOperationError =
+        null;
 
       _makerWorld3mfSelectedForPage =
         false;

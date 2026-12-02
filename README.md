@@ -37,7 +37,7 @@ All conversion happens locally inside your browser.
 
 1. Open a MakerWorld model.
 2. Select the desired print profile.
-3. Select **Snapmaker U1** in the printer list to replace the standard **Download 3MF** button with **Convert to Snapmaker U1**.
+3. Click the **Snapmaker U1** button next to MakerWorld's printer and print color filters to activate U1 conversion mode. The standard MakerWorld action button changes to **Convert to Snapmaker U1**.
 4. Click **Convert to Snapmaker U1**.
 5. Open the generated `.3mf` project in Snapmaker Orca.
 6. Review the project and start printing.
@@ -48,9 +48,18 @@ All conversion happens locally inside your browser.
 
 ![MakerWorld](screenshots/converter-button.png)
 
-The extension integrates directly into MakerWorld.
+The extension integrates directly into MakerWorld and supports its redesigned printer and print color filter interface.
 
 Converting a project is as simple as clicking **Convert to Snapmaker U1**. The converted project is downloaded automatically as a `.3mf` file with the `-U1` suffix and can be opened directly in Snapmaker Orca.
+
+A dedicated **Snapmaker U1** button is displayed alongside MakerWorld's native filters and automatically adapts to the website's light and dark themes.
+
+- Click **Snapmaker U1** to activate conversion mode. The button is highlighted in green and MakerWorld's printer filter automatically switches to all printers.
+- Click **Snapmaker U1** again to deactivate conversion mode and restore your previous printer selection.
+- Manually selecting a specific MakerWorld printer automatically deactivates conversion mode.
+- Changing the print color filter or selecting a different print profile keeps conversion mode active.
+
+The extension also retains compatibility with MakerWorld's previous printer carousel layout.
 
 ![Generated file](screenshots/3mf.png)
 

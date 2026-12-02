@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 This project follows the principles of **Keep a Changelog** and uses **Semantic Versioning**.
 
+## [1.10.0] - 2026-12-02
+
+### Fixed
+- Restored compatibility with MakerWorld's redesigned printer and print color filter interface.
+- Fixed an extension context invalidation error during UI diagnostics.
+
+### Improved
+- Added a dedicated **Snapmaker U1** toggle button alongside MakerWorld's native filters, with automatic printer selection and restoration.
+- Improved responsive layout and light/dark theme integration while retaining support for the previous printer carousel layout.
+- Updated the MakerWorld UI Integration Adapter to v3 with expanded detection and diagnostic capabilities.
+- Updated the README and screenshots to reflect the new MakerWorld interface.
+
 ## [1.9.0] - 2026-10-29
 
 ### Added
