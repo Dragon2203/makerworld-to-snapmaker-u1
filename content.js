@@ -5335,6 +5335,23 @@ function createButtonIconSvg(state) {
     return match.printerTrigger || null;
   }
 
+  function dispatchNativePrinterHover(
+    trigger,
+    entering
+  ) {
+    trigger.dispatchEvent(
+      new MouseEvent(
+        entering ? 'mouseover' : 'mouseout',
+        {
+          bubbles: true,
+          cancelable: true,
+          view: window,
+          relatedTarget: null,
+        }
+      )
+    );
+  }
+
   async function openNativePrinterDropdown(
     isCurrentOperation
   ) {
@@ -5349,23 +5366,7 @@ function createButtonIconSvg(state) {
       return null;
     }
 
-    const existingPanel =
-      findVisibleNativePrinterPanel();
-
-    if (
-      trigger.getAttribute('aria-expanded') === 'true' &&
-      existingPanel
-    ) {
-      return existingPanel;
-    }
-
-    if (
-      trigger.getAttribute('aria-expanded') !== 'true'
-    ) {
-      trigger.click();
-    }
-
-    return await waitForNativePrinterState(() => {
+    const getOpenedPanel = () => {
       const currentTrigger =
         getCurrentNativePrinterTrigger();
 
@@ -5382,7 +5383,61 @@ function createButtonIconSvg(state) {
       }
 
       return null;
-    }, 2000, 50, isCurrentOperation);
+    };
+
+    const existingPanel =
+      getOpenedPanel();
+
+    if (existingPanel) {
+      return existingPanel;
+    }
+
+    // Preferred: MakerWorld hover-based dropdown.
+    if (
+      trigger.getAttribute('aria-expanded') !== 'true'
+    ) {
+      dispatchNativePrinterHover(
+        trigger,
+        true
+      );
+    }
+
+    const hoverPanel =
+      await waitForNativePrinterState(
+        getOpenedPanel,
+        600,
+        50,
+        isCurrentOperation
+      );
+
+    if (hoverPanel) {
+      return hoverPanel;
+    }
+
+    if (!isCurrentOperation()) {
+      return null;
+    }
+
+    // Fallback: traditional click-based dropdown.
+    const currentTrigger =
+      getCurrentNativePrinterTrigger();
+
+    if (!currentTrigger) {
+      return null;
+    }
+
+    if (
+      currentTrigger.getAttribute('aria-expanded') !== 'true'
+    ) {
+      currentTrigger.click();
+    }
+
+    return await waitForNativePrinterState(
+      getOpenedPanel,
+      2000,
+      50,
+      isCurrentOperation
+    );
   }
 
   async function closeNativePrinterDropdown(
@@ -5399,26 +5454,72 @@ function createButtonIconSvg(state) {
       return false;
     }
 
+    const isClosed = () => {
+      const currentTrigger =
+        getCurrentNativePrinterTrigger();
+
+      return (
+        currentTrigger &&
+        currentTrigger.getAttribute('aria-expanded') === 'false' &&
+        !findVisibleNativePrinterPanel()
+      );
+    };
+
+    if (isClosed()) {
+      return true;
+    }
+
+    // Preferred: MakerWorld hover-based dropdown.
     if (
       trigger.getAttribute('aria-expanded') === 'true'
     ) {
-      trigger.click();
+      dispatchNativePrinterHover(
+        trigger,
+        false
+      );
+    }
+
+    const hoverClosed =
+      await waitForNativePrinterState(
+        isClosed,
+        600,
+        50,
+        isCurrentOperation
+      );
+
+    if (hoverClosed) {
+      return true;
+    }
+
+    if (!isCurrentOperation()) {
+      return false;
+    }
+
+    // Fallback: traditional click-based dropdown.
+    const currentTrigger =
+      getCurrentNativePrinterTrigger();
+
+    if (!currentTrigger) {
+      return false;
+    }
+
+    if (
+      currentTrigger.getAttribute('aria-expanded') === 'true'
+    ) {
+      currentTrigger.click();
     }
 
     const closed =
-      await waitForNativePrinterState(() => {
-        const currentTrigger =
-          getCurrentNativePrinterTrigger();
-
-        return (
-          currentTrigger &&
-          currentTrigger.getAttribute('aria-expanded') === 'false' &&
-          !findVisibleNativePrinterPanel()
-        );
-      }, 2000, 50, isCurrentOperation);
+      await waitForNativePrinterState(
+        isClosed,
+        2000,
+        50,
+        isCurrentOperation
+      );
 
     return Boolean(closed);
   }
+
 
   async function selectAllNativePrinters(
     isCurrentOperation

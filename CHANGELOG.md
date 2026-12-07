@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 This project follows the principles of **Keep a Changelog** and uses **Semantic Versioning**.
 
+
+## [1.10.1] - 2026-12-07
+
+### Fixed
+
+- Fixed Snapmaker U1 mode activation after MakerWorld changed its native printer dropdown from click-based to hover-based interaction.
+- Fixed opening and closing of the native printer dropdown during automatic printer selection and restoration.
+
+### Improved
+
+- Added support for hover-based printer dropdowns while retaining click-based interaction as a fallback for compatibility.
+- Improved native printer dropdown handling by re-evaluating the dropdown trigger before fallback operations.
+
+---
+
 ## [1.10.0] - 2026-12-02
 
 ### Fixed
