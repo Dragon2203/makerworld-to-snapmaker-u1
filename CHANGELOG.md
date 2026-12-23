@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 This project follows the principles of **Keep a Changelog** and uses **Semantic Versioning**.
 
+## [1.10.2] - 2026-12-23
+
+### Fixed
+
+- Fixed missing Snapmaker U1 toggle buttons on MakerWorld model pages containing additional native filter dropdowns.
+- Fixed U1 mode activation being blocked by unsuccessful native printer dropdown operations.
+
+### Improved
+
+- Improved MakerWorld printer filter detection to support layouts with more than two native filter dropdowns.
+- Added a non-blocking activation fallback that allows U1 mode to activate even if the native printer filter cannot be reset to "All Printers".
+- Improved restoration of the original printer selection after successful or partially completed native printer operations.
+- Added dedicated UI diagnostics for fallback activation.
+- Updated the MakerWorld UI Integration Adapter to v4.
+
+---
 
 ## [1.10.1] - 2026-12-07
 

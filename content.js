@@ -3145,7 +3145,7 @@ function createButtonIconSvg(state) {
     'makerworld-to-snapmaker-u1';
 
   const U1_UI_ADAPTER_VERSION =
-    3;
+    4;
 
   const U1_RECONCILE_DELAY_MS =
     100;
@@ -3536,6 +3536,17 @@ function createButtonIconSvg(state) {
 
       summary.result =
         'waiting';
+    } else if (
+      summary.printerContainerType ===
+        'dropdown' &&
+      summary.printerSelectionOperation ===
+        'activated-fallback'
+    ) {
+      summary.code =
+        'U1-UI-PRINTER-ACTIVATION-FALLBACK';
+
+      summary.result =
+        'warning';
     } else if (
       summary.printerContainerType ===
         'dropdown' &&
@@ -5020,12 +5031,17 @@ function createButtonIconSvg(state) {
       const triggers =
         getU1NativeFilterTriggers(container);
 
-      if (triggers.length !== 2) {
+      // MakerWorld may include additional native filters
+      // between the printer and print color dropdowns.
+      if (triggers.length < 2) {
         continue;
       }
 
-      const [printerTrigger, colorTrigger] =
-        triggers;
+      const printerTrigger =
+        triggers[0];
+
+      const colorTrigger =
+        triggers[triggers.length - 1];
 
       if (
         !printerTrigger.querySelector('span') ||
@@ -5737,71 +5753,26 @@ function createButtonIconSvg(state) {
 
     u1DropdownOperationError = null;
 
-    let originalSelection = null;
-    let selectionChanged = false;
-
     scheduleU1Reconcile(0);
 
     try {
-      hideNativePrinterDropdown();
-
-      const panel =
-        await openNativePrinterDropdown(isCurrentOperation);
-
-      if (!isCurrentOperation()) {
-        return;
-      }
-
-      if (!panel) {
-        throw new Error(
-          'native-printer-dropdown-open-failed'
-        );
-      }
-
-      originalSelection =
-        readNativePrinterSelection(panel);
-
-      if (!originalSelection) {
-        throw new Error(
-          'native-printer-selection-read-failed'
-        );
-      }
-
-      u1NativePrinterSelection =
-        originalSelection;
-
       if (activating) {
-        u1PreviousPrinterSelection =
-          originalSelection;
+        u1PreviousPrinterSelection = null;
+        u1NativePrinterSelection = null;
+      }
 
-        selectionChanged =
-          !originalSelection.all;
+      // Native printer operations are optional.
+      // When deactivating, only restore a selection
+      // if activation may have changed it.
+      if (
+        activating ||
+        u1PreviousPrinterSelection
+      ) {
+        try {
+          hideNativePrinterDropdown();
 
-        const selected =
-          await selectAllNativePrinters(isCurrentOperation);
-
-        if (!isCurrentOperation()) {
-          return;
-        }
-
-        if (!selected) {
-          throw new Error(
-            'native-printer-select-all-failed'
-          );
-        }
-
-        u1NativePrinterSelection = {
-          all: true,
-          printers: [],
-        };
-      } else {
-        const previousSelection =
-          u1PreviousPrinterSelection;
-
-        if (previousSelection) {
-          const restored =
-            await restoreNativePrinterSelection(
-              previousSelection,
+          const panel =
+            await openNativePrinterDropdown(
               isCurrentOperation
             );
 
@@ -5809,108 +5780,168 @@ function createButtonIconSvg(state) {
             return;
           }
 
-          if (!restored) {
+          if (!panel) {
             throw new Error(
-              'native-printer-selection-restore-failed'
+              'native-printer-dropdown-open-failed'
+            );
+          }
+
+          const currentSelection =
+            readNativePrinterSelection(panel);
+
+          if (!currentSelection) {
+            throw new Error(
+              'native-printer-selection-read-failed'
             );
           }
 
           u1NativePrinterSelection =
-            previousSelection;
+            currentSelection;
+
+          if (activating) {
+            if (!currentSelection.all) {
+              // Preserve the original selection before
+              // attempting a potentially partial change.
+              u1PreviousPrinterSelection =
+                currentSelection;
+
+              // Do not assume the reset succeeded until
+              // MakerWorld confirms the new selection.
+              u1NativePrinterSelection = null;
+
+              const selected =
+                await selectAllNativePrinters(
+                  isCurrentOperation
+                );
+
+              if (!isCurrentOperation()) {
+                return;
+              }
+
+              if (!selected) {
+                throw new Error(
+                  'native-printer-select-all-failed'
+                );
+              }
+
+              u1NativePrinterSelection = {
+                all: true,
+                printers: [],
+              };
+            }
+          } else {
+            const previousSelection =
+              u1PreviousPrinterSelection;
+
+            u1NativePrinterSelection = null;
+
+            const restored =
+              await restoreNativePrinterSelection(
+                previousSelection,
+                isCurrentOperation
+              );
+
+            if (!isCurrentOperation()) {
+              return;
+            }
+
+            if (!restored) {
+              throw new Error(
+                'native-printer-selection-restore-failed'
+              );
+            }
+
+            u1NativePrinterSelection =
+              previousSelection;
+          }
+
+          const closed =
+            await closeNativePrinterDropdown(
+              isCurrentOperation
+            );
+
+          if (!isCurrentOperation()) {
+            return;
+          }
+
+          if (!closed) {
+            throw new Error(
+              'native-printer-dropdown-close-failed'
+            );
+          }
+
+        } catch (error) {
+          if (!isCurrentOperation()) {
+            return;
+          }
+
+          u1DropdownOperationError =
+            error?.message ||
+            String(error);
+
+          // Preserve any native selection that can
+          // still be verified after a failed operation.
+          try {
+            const verifiedSelection =
+              readNativePrinterSelection(
+                findVisibleNativePrinterPanel()
+              );
+
+            if (verifiedSelection) {
+              u1NativePrinterSelection =
+                verifiedSelection;
+            }
+          } catch {
+            // Best-effort selection verification.
+          }
+
+          // Clean up the native dropdown when possible.
+          // Cleanup failures must not block U1 mode.
+          try {
+            await closeNativePrinterDropdown(
+              isCurrentOperation
+            );
+          } catch {
+            // Best-effort dropdown cleanup.
+          }
+
+          if (!isCurrentOperation()) {
+            return;
+          }
+
+          console.warn(
+            activating
+              ? '[U1 Extension] Native printer operation failed. Activating U1 mode using fallback:'
+              : '[U1 Extension] Native printer restoration failed. Deactivating U1 mode:',
+            u1DropdownOperationError
+          );
         }
       }
-
-      const closed =
-        await closeNativePrinterDropdown(isCurrentOperation);
 
       if (!isCurrentOperation()) {
         return;
       }
 
-      if (!closed) {
-        throw new Error(
-          'native-printer-dropdown-close-failed'
-        );
-      }
-
+      // Native printer filtering is a convenience
+      // feature, not a requirement for conversion.
       setU1Mode(activating);
 
       u1DropdownOperationResult =
         activating
-          ? 'activated'
-          : 'deactivated';
+          ? (
+              u1DropdownOperationError
+                ? 'activated-fallback'
+                : 'activated'
+            )
+          : (
+              u1DropdownOperationError
+                ? 'deactivation-failed'
+                : 'deactivated'
+            );
 
       if (!activating) {
         u1PreviousPrinterSelection = null;
       }
-
-    } catch (error) {
-      if (!isCurrentOperation()) {
-        return;
-      }
-
-      u1DropdownOperationResult =
-        activating
-          ? 'activation-failed'
-          : 'deactivation-failed';
-
-      u1DropdownOperationError =
-        error?.message ||
-        String(error);
-
-      // Roll back a failed activation whenever possible.
-      if (
-        activating &&
-        selectionChanged &&
-        originalSelection
-      ) {
-        try {
-          const panel =
-            await openNativePrinterDropdown(isCurrentOperation);
-
-          if (
-            panel &&
-            isCurrentOperation()
-          ) {
-            await restoreNativePrinterSelection(
-              originalSelection,
-              isCurrentOperation
-            );
-          }
-        } catch {
-          // Best-effort rollback.
-        }
-      }
-
-      if (!isCurrentOperation()) {
-        return;
-      }
-
-      try {
-        u1NativePrinterSelection =
-          readNativePrinterSelection(
-            findVisibleNativePrinterPanel()
-          );
-
-        await closeNativePrinterDropdown(isCurrentOperation);
-      } catch {
-        // Best-effort dropdown cleanup.
-      }
-
-      if (!isCurrentOperation()) {
-        return;
-      }
-
-      // Never leave conversion mode active after a
-      // failed native printer operation.
-      setU1Mode(false);
-
-      u1PreviousPrinterSelection = null;
-
-      console.warn(
-        '[U1 Extension] Native printer operation failed:',
-        u1DropdownOperationError
-      );
 
     } finally {
       if (
@@ -5931,6 +5962,7 @@ function createButtonIconSvg(state) {
       }
     }
   }
+
       
   function syncU1DropdownButton(button) {
     if (!button) return;
