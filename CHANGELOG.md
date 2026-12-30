@@ -4,6 +4,28 @@ All notable changes to this project will be documented in this file.
 
 This project follows the principles of **Keep a Changelog** and uses **Semantic Versioning**.
 
+## [1.11.0] - 2026-12-30
+
+### Added
+
+- Added support for editable Bambu Studio text objects in Snapmaker Orca.
+- Added editable text conversion diagnostics to the Project Report and Error Report.
+
+### Improved
+
+- Improved preservation of text positioning, orientation, alignment and formatting when converting supported text objects.
+- Added automatic depth correction for supported embedded text objects.
+- Improved handling of shared text meshes across multiple build plates.
+- Added fallback font metrics for unavailable fonts while preserving the original font names.
+- Preserved original geometry and metadata when editable text conversion cannot be safely performed.
+
+### Fixed
+
+- Fixed editable text objects being imported as non-editable geometry in Snapmaker Orca (#14).
+- Fixed Firefox download failures caused by invalid output filenames starting with a dot (#15).
+
+---
+
 ## [1.10.2] - 2026-12-23
 
 ### Fixed

@@ -4,7 +4,7 @@
 function isU1InvalidFilenameError(
   errorMessage
 ) {
-  return /invalid filename/i.test(
+  return /invalid filename|filename must not contain illegal characters/i.test(
     String(errorMessage || '')
   );
 }

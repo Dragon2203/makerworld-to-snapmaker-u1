@@ -1635,6 +1635,12 @@ async function convertToU1(inputBuffer, opts = {}) {
       true,
   });
 
+  if (project.analysis?.textConversion) {
+    diagnostics.setMetadata({
+      textConversion: project.analysis.textConversion,
+    });
+  }
+
   diagnostics.completeStage(
     U1_DIAGNOSTIC_STAGES.REWRITE_METADATA
   );

@@ -557,6 +557,35 @@ function logU1ProjectReport(project) {
 
   console.groupEnd();
 
+  const textConversion =
+    project.analysis?.textConversion;
+
+  if (textConversion) {
+    console.groupCollapsed('editable text conversion');
+
+    console.log('summary:', {
+      failed: textConversion.failed === true,
+      convertedCount: textConversion.convertedCount ?? 0,
+      skippedCount: textConversion.skippedCount ?? 0,
+      fallbackFonts: textConversion.fallbackFonts || [],
+      embeddedCorrections: textConversion.embeddedCorrections ?? 0,
+      embeddedUnresolvedCount: textConversion.embeddedUnresolved?.length || 0,
+      isolatedMeshes: textConversion.isolatedMeshes ?? 0,
+    });
+
+    if (textConversion.skipped?.length) {
+      console.log('skipped text parts:');
+      console.table(textConversion.skipped);
+    }
+
+    if (textConversion.embeddedUnresolved?.length) {
+      console.log('unresolved embedded text parts:');
+      console.table(textConversion.embeddedUnresolved);
+    }
+
+    console.groupEnd();
+  }
+
   console.groupCollapsed('automatic project adjustments');
 
   console.log(
@@ -1600,6 +1629,43 @@ function buildU1ProjectReportText(project, context = {}) {
           }`
       )
     );
+  }
+
+  const textConversion =
+    project.analysis?.textConversion;
+
+  if (textConversion) {
+    lines.push(
+      '',
+      '=== Editable Text Conversion ===',
+      `Text metadata rewrite failed: ${textConversion.failed === true ? 'yes' : 'no'}`,
+      `Converted text parts: ${textConversion.convertedCount ?? 0}`,
+      `Skipped text parts: ${textConversion.skippedCount ?? 0}`,
+      `Fonts with approximate metrics: ${textConversion.fallbackFonts?.join(', ') || 'none'}`,
+      `Verified embedded depth corrections: ${textConversion.embeddedCorrections ?? 0}`,
+      `Unresolved embedded depth corrections: ${textConversion.embeddedUnresolved?.length || 0}`,
+      `Isolated text meshes: ${textConversion.isolatedMeshes ?? 0}`
+    );
+
+    if (textConversion.skipped?.length) {
+      lines.push('', 'Skipped text part details:');
+
+      for (const entry of textConversion.skipped) {
+        lines.push(
+          `  - Object ${entry.objectId ?? 'unknown'}, part ${entry.partId ?? 'unknown'}: ${entry.reason || 'unknown'}`
+        );
+      }
+    }
+
+    if (textConversion.embeddedUnresolved?.length) {
+      lines.push('', 'Unresolved embedded text part details:');
+
+      for (const entry of textConversion.embeddedUnresolved) {
+        lines.push(
+          `  - Object ${entry.objectId ?? 'unknown'}, part ${entry.partId ?? 'unknown'}`
+        );
+      }
+    }
   }
 
   lines.push(
